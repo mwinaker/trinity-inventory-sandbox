@@ -26,7 +26,7 @@ const values = (value: object | undefined): Record<string, unknown> => value ? {
 const text = (value: unknown) => String(value ?? '').trim()
 const labels: Record<string, string> = {
   puckKnob:'Puck knob', length:'Length (in)', targetWeight:'Weight / drop', wood:'Wood', handleColor:'Handle color',
-  barrelColor:'Barrel color', bandColor:'Band color', logoColor:'Logo color', engraving:'Engraving', cupped:'Cupped',
+  barrelColor:'Barrel color', bandColor:'Band color', logoColor:'Logo color', engraving:'Engraving', thirdEngraving:'Third engraving line', cupped:'Cupped',
 }
 const label = (key: string) => labels[key] || key.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ')
 const display = (v: unknown): string => typeof v === 'boolean' ? (v ? 'Yes' : 'No') : Array.isArray(v) ? v.map(display).join(', ') : typeof v === 'object' && v !== null ? JSON.stringify(v) : text(v)
@@ -146,7 +146,7 @@ export function buildProductionDocument(jobs: ProductionJob[], layout: Productio
     const level = normalizePlayerLevel(job.levelOfPlay || specs.levelOfPlay || snapshot.levelOfPlay)
     const model = specs.productionModel || specs.model || job.productTitle || 'Product not recorded'
     const lineNotes = unique([job.notes, specs.notes]).filter(note=>!sourceNotes.includes(note) && !notes.includes(note))
-    return `<article class="product"><h2>${index+1}. ${escape(model)}</h2><div class="qty">Quantity: ${escape(job.quantity)} · Status: ${escape(job.productionStatus || 'Not recorded')}</div>${isBat?`<p class="play-level"><b>Level of play:</b> ${escape(level || 'Not recorded')}</p>`:''}${lineNotes.length?`<div class="line-note"><b>Bat / line instructions</b>${lineNotes.map(note=>`<p class="note">${escape(note)}</p>`).join('')}</div>`:''}<dl class="specs">${rows(fields,true)}</dl><div class="handwritten-billets"><b>Handwritten billet numbers used for this line</b><div class="write-line"></div><div class="write-line"></div></div></article>`
+    return `<article class="product"><h2>${index+1}. ${escape(model)}</h2><div class="qty">Quantity: ${escape(job.quantity)} · Status: ${escape(job.productionStatus || 'Not recorded')}</div>${isBat?`<p class="play-level"><b>Level of play:</b> ${escape(level || 'Not recorded')}</p>`:''}${lineNotes.length?`<div class="line-note"><b>Bat / line instructions</b>${lineNotes.map(note=>`<p class="note">${escape(note)}</p>`).join('')}</div>`:''}<dl class="specs">${rows(fields,true)}</dl>${isBat?`<div class="handwritten-billets"><b>Handwritten billet numbers used for this line</b><div class="write-line"></div><div class="write-line"></div></div>`:''}</article>`
   }).join('')
   const attachmentHtml = attachments.map(a=>{
     const url = safeUrl(a.downloadUrl)

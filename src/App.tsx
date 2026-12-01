@@ -343,6 +343,7 @@ type OrderSpecs = {
   bandColor: string
   logoColor: string
   engraving: string
+  thirdEngraving?: string
   cupped: string
   notes: string
 }
@@ -461,6 +462,8 @@ type SalesOrderLineDraft = {
   bandColor: string
   logoColor: string
   engraving: string
+  thirdEngraving?: string
+  thirdEngravingEnabled?: boolean
   cupped: 'Yes' | 'No'
   puckKnob: 'Yes' | 'No'
   wood: Species | 'Other'
@@ -1429,6 +1432,7 @@ const emptySalesLine = (itemType: SalesOrderItemType = 'bat'): SalesOrderLineDra
   bandColor: '',
   logoColor: '',
   engraving: '',
+  thirdEngraving: '',
   cupped: 'No',
   puckKnob: 'No',
   wood: 'Maple',
@@ -1865,6 +1869,7 @@ function normalizeOrderJob(record: Partial<OrderJob> & Pick<OrderJob, 'id'>): Or
       bandColor: specs.bandColor ?? '',
       logoColor: specs.logoColor ?? '',
       engraving: specs.engraving ?? '',
+      thirdEngraving: specs.thirdEngraving ?? '',
       cupped: specs.cupped ?? '',
       notes: specs.notes ?? '',
     },
@@ -2907,6 +2912,7 @@ function mergeOrderSpecs(primary?: OrderSpecs, fallback?: OrderSpecs): OrderSpec
     bandColor: primary?.bandColor || fallback?.bandColor || '',
     logoColor: primary?.logoColor || fallback?.logoColor || '',
     engraving: primary?.engraving || fallback?.engraving || '',
+    thirdEngraving: primary?.thirdEngraving ?? fallback?.thirdEngraving ?? '',
     cupped: primary?.cupped || fallback?.cupped || '',
     notes: primary?.notes || fallback?.notes || '',
   }
@@ -4590,6 +4596,35 @@ type SalesOrderFormFieldsProps = {
   submitLabel?: string
 }
 
+function ThirdEngravingFields({ line, updateLine }: Pick<SalesOrderFormFieldsProps, 'updateLine'> & { line: SalesOrderLineDraft }) {
+  const enabled = line.thirdEngravingEnabled ?? Boolean(line.thirdEngraving)
+  return (
+    <div className="third-engraving-fields">
+      <label className="checkbox-row">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(event) => updateLine(line.id, event.target.checked
+            ? { thirdEngravingEnabled: true }
+            : { thirdEngravingEnabled: false, thirdEngraving: '' })}
+        />
+        <span>Add third engraving line</span>
+      </label>
+      {enabled ? (
+        <label>
+          Third engraving line
+          <input
+            type="text"
+            maxLength={500}
+            value={line.thirdEngraving ?? ''}
+            onChange={(event) => updateLine(line.id, { thirdEngraving: event.target.value })}
+          />
+        </label>
+      ) : null}
+    </div>
+  )
+}
+
 function SalesOrderFormFields({
   draft,
   setDraft,
@@ -5241,6 +5276,7 @@ function SalesOrderFormFields({
                         />
                       </label>
                     </div>
+                    <ThirdEngravingFields line={line} updateLine={updateLine} />
                     {supportsPuckKnob(productInputValue, line.itemType) ? (
                       <div className="form-row single-field-row">
                         <label>
@@ -5438,7 +5474,11 @@ function getTypedBatModelPatch(
 
 function updateSalesLineDraft(line: SalesOrderLineDraft, patch: Partial<SalesOrderLineDraft>): SalesOrderLineDraft {
   const updated = { ...line, ...patch }
-  return { ...updated, puckKnob: supportsPuckKnob(updated.title, updated.itemType) && updated.puckKnob === 'Yes' ? 'Yes' : 'No' }
+  return {
+    ...updated,
+    ...(updated.itemType !== 'bat' || updated.thirdEngravingEnabled === false ? { thirdEngraving: '', thirdEngravingEnabled: false } : {}),
+    puckKnob: supportsPuckKnob(updated.title, updated.itemType) && updated.puckKnob === 'Yes' ? 'Yes' : 'No',
+  }
 }
 
 function cloneSalesOrderDraft(draft: SalesOrderDraft): SalesOrderDraft {
@@ -5824,6 +5864,7 @@ function PublicSalesOrderForm() {
                     <strong>{line.title || 'Custom Trinity bat'}</strong>
                     <p>{line.isProOrder ? 'Pro order' : 'Shopify product order'}</p>
                     {specs.length > 0 ? <p>{specs.join(' / ')}</p> : null}
+                    {line.thirdEngraving ? <p>Third engraving line: {line.thirdEngraving}</p> : null}
                   </div>
                   <dl>
                     <div>
@@ -7059,6 +7100,7 @@ function InternalApp({
           job.specs.bandColor,
           job.specs.logoColor,
           job.specs.engraving,
+          job.specs.thirdEngraving,
           job.specs.cupped,
           job.specs.notes,
           job.notes,
@@ -10165,6 +10207,7 @@ function InternalApp({
                           <p>Band color: {job.specs.bandColor || 'N/A'}</p>
                           <p>Logo color: {job.specs.logoColor || 'N/A'}</p>
                           <p>Engraving: {job.specs.engraving || 'N/A'}</p>
+                          {job.specs.thirdEngraving ? <p>Third engraving line: {job.specs.thirdEngraving}</p> : null}
                           <p>Cup: {job.specs.cupped || 'N/A'}</p>
                           {job.specs.notes ? <p>{job.specs.notes}</p> : null}
                         </div>

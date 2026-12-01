@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
@@ -8,6 +9,7 @@ import { buildProductionDocument } from '../shared/production-documents.ts'
 import { productionContactFromOrder } from '../server/production-contact.mjs'
 import { createSubmissionSnapshot, buildReorderDraft } from '../server/order-history.mjs'
 import { mergeCurrentPrintJobs } from '../server/production-print-records.mjs'
+import { renderProductionPdf } from '../server/production-pdf.mjs'
 
 const serverUrl = new URL('../server/index.mjs', import.meta.url)
 const source = fs.readFileSync(serverUrl, 'utf8')
@@ -123,4 +125,69 @@ test('drafts are clearly identified and mixed current lines keep exact line/play
   const merged=mergeCurrentPrintJobs([{id:'new2',lineItemId:'l2'},{id:'new1',lineItemId:'l1'}],saved)
   assert.deepEqual(merged.map(j=>j.levelOfPlay),['College','Youth'])
   assert.deepEqual(merged.map(j=>j.playerProfileId),['player2','player1'])
+})
+
+test('production invoice reads all current Shopify items, even absent from saved jobs', async () => {
+  const shopifyLines = [
+    ['Long Heavy', '36" / Natural'],
+    ['Underload Trainer', '33" / Natural'],
+    ['The Big Grip', '33" / Natural'],
+  ].map(([title, variantTitle], index) => ({
+    id: `gid://shopify/LineItem/${index + 1}`, title, quantity: 1, currentQuantity: 1,
+    variant: { title: variantTitle, product: { title, productType: 'Training Bats' } },
+    customAttributes: [],
+  }))
+  const id = 'gid://shopify/Order/42'
+  const order = { ...nativeOrder, id, name: '#TBC42', note: '' }
+  const saved = shopifyLines.slice(0, 2).map((line, i) => ({
+    id: `saved-${i}`, shopifyOrderId: id, lineItemId: line.id, assignedBilletBarcodes: ['SAVED-BILLET'],
+  }))
+  const previousState = server.getSharedState
+  const previousShopify = server.shopifyGraphQL
+  server.getSharedState = async () => ({ orderJobs: saved })
+  let currentLines = shopifyLines
+  const pages = []
+  server.shopifyGraphQL = async (_query, { id: requestedId, after }) => {
+    assert.equal(requestedId, id)
+    pages.push(after)
+    return { data: { order: { ...order, lineItems: {
+      nodes: after ? currentLines.slice(2) : currentLines.slice(0, 2),
+      pageInfo: { hasNextPage: !after, endCursor: 'next' },
+    } } } }
+  }
+  try {
+    const jobs = await server.getProductionPrintJobs(id)
+    assert.deepEqual(pages, [null, 'next'])
+    assert.deepEqual(Array.from(jobs, job => job.productTitle), shopifyLines.map(line => line.title))
+    assert.deepEqual(Array.from(jobs, job => job.quantity), [1, 1, 1])
+    assert.deepEqual(Array.from(jobs, job => job.itemType), ['bat', 'bat', 'bat'])
+    assert.equal(jobs[0].assignedBilletBarcodes[0], 'SAVED-BILLET')
+    assert.equal(jobs[2].assignedBilletBarcodes.length, 0)
+    for (const layout of ['detail', 'landscape']) {
+      const html = buildProductionDocument(jobs, layout)
+      for (const line of shopifyLines) assert.ok(html.includes(line.title), line.title)
+      assert.match(html, /3 product lines · 3 units/)
+      const pdf = await renderProductionPdf(html)
+      const printed = execFileSync('pdftotext', ['-layout', '-', '-'], { input: pdf, encoding: 'utf8' })
+      for (const line of shopifyLines) assert.ok(printed.includes(line.title), line.title)
+      assert.match(printed, /3 product lines · 3 units/)
+    }
+
+    currentLines = [...shopifyLines,
+      { ...shopifyLines[2], id: 'gid://shopify/LineItem/4', title: 'Bat Grip Tape',
+        variant: { product: { title: 'Bat Grip Tape', productType: 'Accessories' } } },
+      { ...shopifyLines[2], id: 'gid://shopify/LineItem/5', title: 'Removed trainer', currentQuantity: 0 },
+      { ...shopifyLines[2], id: 'gid://shopify/LineItem/6', title: 'Rush fee',
+        customAttributes: [{ key: 'trinity_surcharge_type', value: 'rush_production' }] },
+    ]
+    const expandedJobs = await server.getProductionPrintJobs(id)
+    assert.deepEqual(Array.from(expandedJobs, job => job.productTitle), [...shopifyLines.map(line => line.title), 'Bat Grip Tape'])
+    assert.equal(expandedJobs.at(-1).itemType, 'other')
+    const article = Array.from(buildProductionDocument(expandedJobs, 'landscape').matchAll(/<article class="product">[\s\S]*?<\/article>/g)).at(-1)[0]
+    assert.match(article, /Bat Grip Tape/)
+    assert.doesNotMatch(article, /Handwritten billet numbers|Level of play/)
+  } finally {
+    server.getSharedState = previousState
+    server.shopifyGraphQL = previousShopify
+  }
 })

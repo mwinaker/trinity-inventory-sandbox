@@ -120,6 +120,7 @@ import {
 import {
   getSalesOrderProductionQuantity,
   normalizeSalesOrderItemType,
+  salesLineThirdEngraving,
 } from './sales-order-line-policy.mjs'
 import {
   formatSalesOrderBatCount,
@@ -4174,6 +4175,7 @@ function buildInternalOrderCopyMessage({
 }
 
 function formatInternalOrderLine(line, index) {
+  const thirdEngraving = salesLineThirdEngraving(line)
   const quantity = Number(line?.quantity || 1)
   const details = [
     cleanString(line?.length) ? `${cleanString(line.length)} in` : '',
@@ -4183,6 +4185,7 @@ function formatInternalOrderLine(line, index) {
     cleanString(line?.barrelColor) ? `barrel ${cleanString(line.barrelColor)}` : '',
     cleanString(line?.logoColor) ? `logo ${cleanString(line.logoColor)}` : '',
     cleanString(line?.engraving) ? `engraving ${cleanString(line.engraving)}` : '',
+    thirdEngraving ? `third engraving line: ${thirdEngraving}` : '',
     cleanString(line?.cupped),
     cleanString(line?.notes) ? `notes: ${cleanString(line.notes)}` : '',
   ].filter(Boolean)
@@ -7186,7 +7189,7 @@ async function getProductionPrintJobs(id, ownedJobs = null) {
     after = order.lineItems.pageInfo.hasNextPage ? order.lineItems.pageInfo.endCursor : null
   } while (after)
   order.lineItems.nodes = lines.filter(line => line.currentQuantity > 0).map(line => ({ ...line, quantity: line.currentQuantity }))
-  const current = mapGraphQLOrderToJobs(order).map(job => {
+  const current = mapGraphQLOrderToJobs(order, { forProductionPrint: true }).map(job => {
     const attributes = lines.find(line => line.id === job.lineItemId)?.customAttributes || []
     const details = productionLineDetails(attributes, job.specs, job.productTitle)
     return { ...job, specs: details.specs, additionalInternalAttachments: details.attachments,
@@ -9085,6 +9088,7 @@ function buildOrderCreateInput(payload, intakeId, orderSubmittedAt = new Date().
           trinity_band_color: itemType === 'bat' ? line.bandColor : '',
           trinity_logo_color: itemType === 'bat' ? line.logoColor : '',
           trinity_engraving: itemType === 'bat' ? line.engraving : '',
+          trinity_third_engraving: salesLineThirdEngraving(line),
           trinity_cupped: itemType === 'bat' ? line.cupped : '',
           trinity_puck_knob: salesLinePuckKnob(line),
           trinity_notes: itemType === 'bat' ? line.notes : '',
@@ -9232,6 +9236,7 @@ function buildDraftOrderInput(payload, intakeId, orderSubmittedAt = new Date().t
           trinity_band_color: itemType === 'bat' ? line.bandColor : '',
           trinity_logo_color: itemType === 'bat' ? line.logoColor : '',
           trinity_engraving: itemType === 'bat' ? line.engraving : '',
+          trinity_third_engraving: salesLineThirdEngraving(line),
           trinity_cupped: itemType === 'bat' ? line.cupped : '',
           trinity_puck_knob: salesLinePuckKnob(line),
           trinity_notes: itemType === 'bat' ? line.notes : '',
@@ -9395,6 +9400,7 @@ function specsFromSalesLine(line = {}) {
     bandColor: cleanString(line.bandColor),
     logoColor: cleanString(line.logoColor),
     engraving: cleanString(line.engraving),
+    thirdEngraving: salesLineThirdEngraving(line),
     cupped: cleanString(line.cupped),
     notes: cleanString(line.notes),
   }
@@ -9418,6 +9424,8 @@ function mergeSpecs(primary = {}, fallback = {}) {
     bandColor: cleanString(primary.bandColor) || cleanString(fallback.bandColor),
     logoColor: cleanString(primary.logoColor) || cleanString(fallback.logoColor),
     engraving: cleanString(primary.engraving) || cleanString(fallback.engraving),
+    // An explicit blank on a Shopify line is authoritative over positional draft fallback.
+    thirdEngraving: cleanString(primary.thirdEngraving ?? fallback.thirdEngraving),
     cupped: cleanString(primary.cupped) || cleanString(fallback.cupped),
     notes: cleanString(primary.notes) || cleanString(fallback.notes),
   }
@@ -9585,12 +9593,14 @@ function mapCreatedOrderToJobs(
   })
 }
 
-function mapGraphQLOrderToJobs(order) {
+function mapGraphQLOrderToJobs(order, { forProductionPrint = false } = {}) {
   const orderAttributes = attributesToRecord(order.customAttributes)
   const origin = hasTrinityManualOrderMarker(order) ? 'internal_sales' : 'website'
   const rawLines = order.lineItems?.nodes ?? []
+  // The catalog heuristic decides which website lines become bat jobs, not
+  // which paid-for items appear on an order's production handoff.
   const lines =
-    origin === 'internal_sales'
+    origin === 'internal_sales' || forProductionPrint
       ? rawLines.filter((line) => !isGraphQLSurchargeLine(line))
       : rawLines.filter((line) => isBatProductLike(line.variant?.product ?? { title: line.title }))
   const money = order.currentTotalPriceSet?.shopMoney ?? {}
@@ -9604,9 +9614,14 @@ function mapGraphQLOrderToJobs(order) {
       extractSpecs(orderAttributes, lineAttributes),
       line.title || line.name || '',
     ).specs
-    const itemType = normalizeSalesOrderItemType(
-      lineAttributes.trinity_item_type || (isShirtProductLike(product ?? { title: line.title }) ? 'shirt' : 'bat'),
-    )
+    const productInfo = product ?? { title: line.title }
+    const itemType = lineAttributes.trinity_item_type
+      ? normalizeSalesOrderItemType(lineAttributes.trinity_item_type)
+      : isShirtProductLike(productInfo)
+        ? 'shirt'
+        : forProductionPrint && origin === 'website' && !isBatProductLike(productInfo)
+          ? 'other'
+          : 'bat'
     const identity = extractOrderIdentity(
       orderAttributes,
       lineAttributes,
@@ -9878,7 +9893,10 @@ function mergeOrderJob(existing, incoming) {
     billingCompany: existing.billingCompany || incoming.billingCompany,
     billingRelationship: existing.billingRelationship || incoming.billingRelationship,
     purchaseOrder: existing.purchaseOrder || incoming.purchaseOrder,
-    specs: mergeSpecs(existing.specs, incoming.specs),
+    specs: {
+      ...mergeSpecs(existing.specs, incoming.specs),
+      thirdEngraving: incoming.specs?.thirdEngraving ?? existing.specs?.thirdEngraving ?? '',
+    },
     internalAttachment: existing.internalAttachment || incoming.internalAttachment || null,
     internalAttachmentNotifications: normalizeInternalAttachmentNotifications([
       ...(existing.internalAttachmentNotifications ?? []),
@@ -9948,6 +9966,7 @@ function extractSpecs(orderAttributes, lineAttributes) {
     bandColor: lineAttributes.trinity_band_color ?? orderAttributes.trinity_band_color ?? '',
     logoColor: lineAttributes.trinity_logo_color ?? orderAttributes.trinity_logo_color ?? '',
     engraving: lineAttributes.trinity_engraving ?? orderAttributes.trinity_engraving ?? '',
+    thirdEngraving: lineAttributes.trinity_third_engraving ?? '',
     cupped: lineAttributes.trinity_cupped ?? orderAttributes.trinity_cupped ?? '',
     // A puck choice belongs to this exact bat, never to every line in an order.
     puckKnob: lineAttributes.trinity_puck_knob ?? '',

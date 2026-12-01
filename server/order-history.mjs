@@ -1,5 +1,6 @@
 import { storefrontFinishLabel } from '../shared/storefront-finish.ts'
 import { normalizePlayerLevel } from '../shared/player-level.ts'
+import { salesLineThirdEngraving } from './sales-order-line-policy.mjs'
 // Private submission snapshots are stored only in the internal order-job payload.
 // Never include them in Shopify order notes, attributes, or invoice messages.
 const text = value => value == null ? '' : String(value)
@@ -22,11 +23,15 @@ export function createSubmissionSnapshot(payload) {
   snapshot.levelOfPlay = normalizePlayerLevel(payload.levelOfPlay)
   snapshot.requiresShipping = payload.requiresShipping !== false
   snapshot.createDraftOrder = payload.createDraftOrder !== false
-  snapshot.lines = (payload.lines ?? []).map(line => ({
-    ...Object.fromEntries(lineFields.map(key => [key, text(line[key])])),
-    ...(line.puckKnob === undefined ? {} : { puckKnob: text(line.puckKnob) }),
-    quantity: Number(line.quantity || 1), isProOrder: line.isProOrder === true,
-  }))
+  snapshot.lines = (payload.lines ?? []).map(line => {
+    const thirdEngraving = salesLineThirdEngraving(line)
+    return {
+      ...Object.fromEntries(lineFields.map(key => [key, text(line[key])])),
+      ...(thirdEngraving ? { thirdEngraving } : {}),
+      ...(line.puckKnob === undefined ? {} : { puckKnob: text(line.puckKnob) }),
+      quantity: Number(line.quantity || 1), isProOrder: line.isProOrder === true,
+    }
+  })
   return { version: 1, draft: snapshot }
 }
 
@@ -123,6 +128,7 @@ export function buildReorderDraft(group, source, owner) {
         itemType: job.itemType || 'bat', productId: job.shopifyProductId || '',
         variantId: job.shopifyVariantId || '', variantTitle: job.variantTitle || '',
         title: job.productTitle || '', quantity: Number(job.quantity || 1),
+        ...(job.specs?.thirdEngraving ? { thirdEngraving: job.specs.thirdEngraving } : {}),
         puckKnob: /^yes$/i.test(text(job.specs?.puckKnob).trim()) ? 'Yes' : 'No',
         unitPrice: text(job.totalPrice), isProOrder: /^pro order\b/i.test(job.productTitle || ''),
         notes: job.notes || job.specs?.notes || '',
