@@ -4,6 +4,7 @@ import path from 'node:path'
 import vm from 'node:vm'
 import test from 'node:test'
 import ts from 'typescript'
+import React from 'react'
 import { supportsPuckKnob, productionModelLabel } from '../shared/production-model.ts'
 import { productionLineDetails } from '../server/production-line-details.mjs'
 import { buildProductionDocument } from '../shared/production-documents.ts'
@@ -26,13 +27,13 @@ vm.runInContext(serverAst.statements.filter(ts.isFunctionDeclaration).map(n => n
 
 const appSource = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8')
 const appAst = ts.createSourceFile('App.tsx', appSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-const functionNames = new Set(['updateSalesLineDraft', 'cloneSalesOrderDraft', 'getTypedBatModelPatch', 'findShopifyCatalogProductByName'])
+const functionNames = new Set(['updateSalesLineDraft', 'cloneSalesOrderDraft', 'getTypedBatModelPatch', 'findShopifyCatalogProductByName', 'ThirdEngravingFields'])
 const appStatements = appAst.statements.filter(statement =>
   ts.isFunctionDeclaration(statement) && functionNames.has(statement.name?.text) ||
   ts.isVariableStatement(statement) && statement.declarationList.declarations.some(d => d.name.getText(appAst) === 'emptySalesLine'))
-const client = vm.createContext({ supportsPuckKnob, productionModelLabel, createId: prefix => `${prefix}-test` })
+const client = vm.createContext({ React, supportsPuckKnob, productionModelLabel, createId: prefix => `${prefix}-test` })
 vm.runInContext(ts.transpileModule(appStatements.map(n => n.getText(appAst)).join('\n'), {
-  compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext },
+  compilerOptions: { target: ts.ScriptTarget.ES2023, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.React },
 }).outputText + '\nthis.newSalesLine = emptySalesLine;', client)
 
 const line = (overrides = {}) => ({ id: 'line-1', itemType: 'bat', title: 'RA13L', quantity: 2,
@@ -234,4 +235,84 @@ test('server refuses stale affirmative knobs on non-game items and normalizes un
   assert.equal(server.salesLinePuckKnob(line({ puckKnob: undefined })), 'No')
   assert.equal(server.salesLinePuckKnob(line({ puckKnob: 'yes' })), 'Yes')
   assert.equal(server.salesLinePuckKnob(line({ puckKnob: 'maybe' })), 'No')
+})
+
+test('the manual bat checkbox reveals a normal text field and unchecking removes the value', () => {
+  let current = client.newSalesLine()
+  const updateLine = (id, patch) => {
+    assert.equal(id, current.id)
+    current = client.updateSalesLineDraft(current, patch)
+  }
+  const render = () => client.ThirdEngravingFields({ line: current, updateLine }).props.children
+  let [label, field] = render()
+  let checkbox = label.props.children[0]
+  assert.equal(checkbox.props.type, 'checkbox')
+  assert.equal(checkbox.props.checked, false)
+  assert.equal(field, null)
+  checkbox.props.onChange({ target: { checked: true } })
+  ;[label, field] = render()
+  checkbox = label.props.children[0]
+  const input = field.props.children[1]
+  assert.equal(checkbox.props.checked, true)
+  assert.equal(input.props.type, 'text')
+  input.props.onChange({ target: { value: 'TEAM CHAMPIONS' } })
+  assert.equal(client.cloneSalesOrderDraft(payload([current])).lines[0].thirdEngraving, 'TEAM CHAMPIONS')
+  checkbox.props.onChange({ target: { checked: false } })
+  assert.equal(render()[1], null)
+  assert.equal(current.thirdEngraving, '')
+  assert.equal(client.updateSalesLineDraft(line({ thirdEngraving: 'Do not copy' }), { itemType: 'shirt' }).thirdEngraving, '')
+})
+
+test('third engraving uses distinct per-bat attributes in both Shopify creation paths', () => {
+  const input = payload([
+    line({ engraving: 'Player', thirdEngraving: ' Team & Club ' }),
+    line({ id: '2', thirdEngravingEnabled: false, thirdEngraving: 'Do not send' }),
+    line({ id: '3', thirdEngraving: '  ' }),
+    line({ id: '4', itemType: 'misc', thirdEngraving: 'Do not send' }),
+  ])
+  for (const [builder, property] of [['buildDraftOrderInput', 'customAttributes'], ['buildOrderCreateInput', 'properties']]) {
+    const request = server[builder](input, 'third-engraving')
+    const attrs = request.lineItems.map(item => pairs(item[property]))
+    assert.deepEqual(Array.from(attrs, a => a.trinity_third_engraving), ['Team & Club', undefined, undefined, undefined])
+    assert.equal(attrs[0].trinity_engraving, 'Player')
+    assert.equal(pairs(request.customAttributes).trinity_third_engraving, undefined)
+  }
+  assert.match(server.formatInternalOrderLine(input.lines[0]), /third engraving line: Team & Club/)
+  assert.equal(server.getSalesOrderBoundsError(payload([line({ thirdEngraving: 'x'.repeat(501) })])), 'Line 1 third engraving line is too long.')
+})
+
+test('completed, reordered, draft and webhook production data keep third engraving on its exact bat', () => {
+  const input = payload([line({ thirdEngraving: 'Team & Club' }), line({ id: '2' })])
+  const draftRequest = server.buildDraftOrderInput(input, 'third-engraving-production')
+  const draft = draftSource(draftRequest)
+  const order = orderSource(draftRequest)
+  const directRequest = server.buildOrderCreateInput(input, 'third-engraving-production')
+  const webhookJobs = server.mapOrderWebhookToJobs({ id: 84, name: '#TBC84',
+    note_attributes: [{ name: 'trinity_origin', value: 'internal_sales' }],
+    line_items: directRequest.lineItems.map((item, i) => ({ ...item, id: i + 1, price: '159.00' })) }, 'orders/create')
+  const sets = [
+    server.mapDraftOrderToJobs(draft, input, 'third-engraving-production', false),
+    server.mapGraphQLOrderToJobs(order),
+    webhookJobs,
+  ]
+  for (const jobs of sets) {
+    assert.deepEqual(Array.from(jobs, j => j.specs.thirdEngraving), ['Team & Club', ''])
+    for (const layout of ['detail', 'landscape']) {
+      const html = buildProductionDocument(jobs, layout)
+      assert.equal((html.match(/<dt>Third engraving line<\/dt>/g) || []).length, 1)
+      assert.match(html, /<dt>Third engraving line<\/dt><dd>Team &amp; Club<\/dd>/)
+    }
+  }
+  const restored = buildReorderDraft(groupSubmittedOrders(sets[0])[0], null, owner).draft
+  assert.equal(restored.lines[0].thirdEngraving, 'Team & Club')
+  const [, restoredField] = client.ThirdEngravingFields({ line: restored.lines[0], updateLine: () => {} }).props.children
+  assert.equal(restoredField.props.children[1].props.value, 'Team & Club')
+  order.lineItems.nodes.reverse()
+  order.customAttributes.push({ key: 'trinity_third_engraving', value: 'Never an order-level selection' })
+  for (const converted of [
+    server.mapCreatedOrderToJobs(order, input, 'third-engraving-production', false),
+    server.mapCompletedDraftOrderToJobs(order, draft, input, 'third-engraving-production', false),
+  ]) {
+    assert.deepEqual(Array.from(converted, j => j.specs.thirdEngraving), ['', 'Team & Club'])
+  }
 })

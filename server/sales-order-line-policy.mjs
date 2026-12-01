@@ -11,6 +11,12 @@ export function normalizeSalesOrderItemType(value) {
   return 'bat'
 }
 
+// The third engraving belongs to a single bat line, never to the order as a whole.
+export function salesLineThirdEngraving(line = {}) {
+  if (!line || normalizeSalesOrderItemType(line.itemType) !== 'bat' || line.thirdEngravingEnabled === false) return ''
+  return typeof line.thirdEngraving === 'string' ? line.thirdEngraving.trim() : ''
+}
+
 export function getSalesOrderProductionQuantity(payload = {}) {
   return getSalesOrderBatQuantity(payload.lines)
 }

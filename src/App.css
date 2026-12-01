@@ -3538,6 +3538,7 @@ td select {
 .sales-line-fields > .form-row { display: contents; }
 .sales-line-fields > .single-field-row > label { grid-column: span 2; }
 .sales-line-fields > .pro-order-toggle { grid-column: 1 / -1; }
+.third-engraving-fields { grid-column: 1 / -1; display: grid; gap: 6px; max-width: 420px; }
 .sales-build-fields { padding-top: 15px; border-top: 1px solid #e1e8df; }
 .sales-build-fields h4 { grid-column: 1 / -1; margin: 0; color: #6c7b6e; font-size: .7rem; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; }
 .manual-order-fields .order-line-actions { display: flex; flex-wrap: wrap; gap: 8px; }

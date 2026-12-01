@@ -269,6 +269,7 @@ export function getSalesOrderBoundsError(payload) {
       ['product', line?.title || line?.model, 200],
       ['variant', line?.variantTitle, 200],
       ['engraving', line?.engraving, 500],
+      ['third engraving line', line?.thirdEngraving, 500],
       ['notes', line?.notes, 2000],
     ]
     for (const [label, value, limit] of lineTextFields) {

@@ -26,7 +26,7 @@ const values = (value: object | undefined): Record<string, unknown> => value ? {
 const text = (value: unknown) => String(value ?? '').trim()
 const labels: Record<string, string> = {
   puckKnob:'Puck knob', length:'Length (in)', targetWeight:'Weight / drop', wood:'Wood', handleColor:'Handle color',
-  barrelColor:'Barrel color', bandColor:'Band color', logoColor:'Logo color', engraving:'Engraving', cupped:'Cupped',
+  barrelColor:'Barrel color', bandColor:'Band color', logoColor:'Logo color', engraving:'Engraving', thirdEngraving:'Third engraving line', cupped:'Cupped',
 }
 const label = (key: string) => labels[key] || key.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/_/g,' ')
 const display = (v: unknown): string => typeof v === 'boolean' ? (v ? 'Yes' : 'No') : Array.isArray(v) ? v.map(display).join(', ') : typeof v === 'object' && v !== null ? JSON.stringify(v) : text(v)
