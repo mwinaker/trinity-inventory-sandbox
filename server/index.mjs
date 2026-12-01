@@ -7186,7 +7186,7 @@ async function getProductionPrintJobs(id, ownedJobs = null) {
     after = order.lineItems.pageInfo.hasNextPage ? order.lineItems.pageInfo.endCursor : null
   } while (after)
   order.lineItems.nodes = lines.filter(line => line.currentQuantity > 0).map(line => ({ ...line, quantity: line.currentQuantity }))
-  const current = mapGraphQLOrderToJobs(order).map(job => {
+  const current = mapGraphQLOrderToJobs(order, { forProductionPrint: true }).map(job => {
     const attributes = lines.find(line => line.id === job.lineItemId)?.customAttributes || []
     const details = productionLineDetails(attributes, job.specs, job.productTitle)
     return { ...job, specs: details.specs, additionalInternalAttachments: details.attachments,
@@ -9585,12 +9585,14 @@ function mapCreatedOrderToJobs(
   })
 }
 
-function mapGraphQLOrderToJobs(order) {
+function mapGraphQLOrderToJobs(order, { forProductionPrint = false } = {}) {
   const orderAttributes = attributesToRecord(order.customAttributes)
   const origin = hasTrinityManualOrderMarker(order) ? 'internal_sales' : 'website'
   const rawLines = order.lineItems?.nodes ?? []
+  // The catalog heuristic decides which website lines become bat jobs, not
+  // which paid-for items appear on an order's production handoff.
   const lines =
-    origin === 'internal_sales'
+    origin === 'internal_sales' || forProductionPrint
       ? rawLines.filter((line) => !isGraphQLSurchargeLine(line))
       : rawLines.filter((line) => isBatProductLike(line.variant?.product ?? { title: line.title }))
   const money = order.currentTotalPriceSet?.shopMoney ?? {}
@@ -9604,9 +9606,14 @@ function mapGraphQLOrderToJobs(order) {
       extractSpecs(orderAttributes, lineAttributes),
       line.title || line.name || '',
     ).specs
-    const itemType = normalizeSalesOrderItemType(
-      lineAttributes.trinity_item_type || (isShirtProductLike(product ?? { title: line.title }) ? 'shirt' : 'bat'),
-    )
+    const productInfo = product ?? { title: line.title }
+    const itemType = lineAttributes.trinity_item_type
+      ? normalizeSalesOrderItemType(lineAttributes.trinity_item_type)
+      : isShirtProductLike(productInfo)
+        ? 'shirt'
+        : forProductionPrint && origin === 'website' && !isBatProductLike(productInfo)
+          ? 'other'
+          : 'bat'
     const identity = extractOrderIdentity(
       orderAttributes,
       lineAttributes,

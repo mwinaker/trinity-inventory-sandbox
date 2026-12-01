@@ -49,3 +49,9 @@ test('unrelated apparel and accessories stay out of the sales-order catalog', ()
     false,
   )
 })
+
+test('The Big Grip is a bat even though ordinary grip accessories are excluded', () => {
+  assert.equal(isBatProductLike({ title: 'The Big Grip', productType: 'Training' }), true)
+  assert.equal(isBatProductLike({ title: 'The Big Grip' }), true)
+  assert.equal(isBatProductLike({ title: 'Replacement Bat Grip', productType: 'Accessories' }), false)
+})

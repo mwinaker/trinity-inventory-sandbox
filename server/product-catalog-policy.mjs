@@ -31,6 +31,10 @@ export function isShirtProductLike(product) {
 export function isBatProductLike(product) {
   const { title, productType, tags, text } = getProductSearchParts(product)
 
+  // These training bats also appear under short storefront titles.
+  // Keep the accessory filter for unrecognized products named "grip".
+  if (['the big grip', 'big grip', 'long heavy'].includes(title)) return true
+
   if (
     productType.includes('apparel') ||
     text.includes('accessor') ||
