@@ -1065,7 +1065,7 @@ const barrelColorOptions = [
   'Flamed',
   'Smoke Flame',
 ]
-const bandColorOptions = ['Yellow', 'White', 'Red', 'Unfinished', 'Gray', 'Gold', 'Black']
+const bandColorOptions = ['Yellow', 'White', 'Red', 'Unfinished', 'Gray', 'Gold', 'Black', 'Fade']
 const logoColorOptions = [
   'Black',
   'Electric Blue',
