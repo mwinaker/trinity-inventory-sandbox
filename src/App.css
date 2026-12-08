@@ -180,7 +180,8 @@ td span {
 
 .billet-weight-field {
   display: grid;
-  max-width: 130px;
+  width: 160px;
+  min-width: 160px;
   gap: 5px;
   margin-top: 8px;
   color: #786a5b;
