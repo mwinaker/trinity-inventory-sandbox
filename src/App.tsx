@@ -4678,7 +4678,7 @@ function SalesOrderFormFields({
   }))
 
   return (
-    <div className="manual-order-fields">
+    <fieldset className="manual-order-fields" disabled={isSubmitting} aria-busy={isSubmitting}>
       <div className="order-contact-grid">
         <section className="order-form-section" aria-label="Customer and payer">
           <header className="order-section-heading"><span className="order-section-number">01</span><div><h3>Customer & payer</h3><p>Who the order is for.</p></div></header>
@@ -5297,6 +5297,15 @@ function SalesOrderFormFields({
                         </label>
                       </div>
                     ) : null}
+                    <label className="notes-field">
+                      Bat notes (customer-visible)
+                      <textarea
+                        value={line.notes}
+                        placeholder="Bat specifications that may appear on the customer's order"
+                        onChange={(event) => updateLine(line.id, { notes: event.target.value })}
+                      />
+                      <span className="helper-text">Use Internal order notes below for private staff instructions.</span>
+                    </label>
                   </div>
                 ) : null}
               </article>
@@ -5437,7 +5446,7 @@ function SalesOrderFormFields({
           </button>
         </section>
       </div>
-    </div>
+    </fieldset>
   )
 }
 
@@ -6109,10 +6118,12 @@ function MyOrderHistory({ onReorder, onSessionExpired }: {
   const [reordering, setReordering] = useState('')
   const [error, setError] = useState('')
   const requestVersion = useRef(0)
+  const reorderRequest = useRef<AbortController | null>(null)
 
   useEffect(() => {
     const version = ++requestVersion.current
     const controller = new AbortController()
+    setReordering('')
     async function load() {
       setLoading(true)
       setError('')
@@ -6130,7 +6141,13 @@ function MyOrderHistory({ onReorder, onSessionExpired }: {
       } finally { if (!controller.signal.aborted) setLoading(false) }
     }
     void load()
-    return () => { controller.abort() }
+    return () => {
+      // A history request must never replace a form opened or edited after leaving history.
+      ++requestVersion.current
+      controller.abort()
+      reorderRequest.current?.abort()
+      reorderRequest.current = null
+    }
   }, [search, refresh, onSessionExpired])
 
   async function loadMore() {
@@ -6152,20 +6169,29 @@ function MyOrderHistory({ onReorder, onSessionExpired }: {
   }
 
   async function reorder(row: OrderHistoryRow) {
-    if (reordering) return
+    if (reorderRequest.current) return
+    const controller = new AbortController()
+    reorderRequest.current = controller
     setReordering(row.id); setError('')
     const version = requestVersion.current
     try {
-      const response = await fetchApi(`/api/my-orders/${encodeURIComponent(row.id)}/reorder`, { cache: 'no-store' })
+      const response = await fetchApi(`/api/my-orders/${encodeURIComponent(row.id)}/reorder`, { cache: 'no-store', signal: controller.signal })
       const data = await response.json()
+      if (controller.signal.aborted || version !== requestVersion.current) return
       if (response.status === 401) void onSessionExpired?.()
       if (!response.ok || !data.ok) throw new Error(data.message || 'Could not prepare this reorder.')
       const copied = data.draft as SalesOrderDraft
       const draft = { ...emptySalesOrderDraft(), ...copied,
         lines: copied.lines.map(line => ({ ...emptySalesLine(line.itemType), ...line, id: createId('sales-line') })) }
       if (version === requestVersion.current) onReorder(draft, row.reference, data.warnings ?? [])
-    } catch (err) { setError(err instanceof Error ? err.message : 'Could not prepare this reorder.') }
-    finally { setReordering('') }
+    } catch (err) {
+      if (!controller.signal.aborted && version === requestVersion.current) {
+        setError(err instanceof Error ? err.message : 'Could not prepare this reorder.')
+      }
+    } finally {
+      if (reorderRequest.current === controller) reorderRequest.current = null
+      if (version === requestVersion.current) setReordering('')
+    }
   }
 
   return (
@@ -9890,7 +9916,7 @@ function InternalApp({
             {reorderContext ? <div className="reorder-review" role="status">
               <strong>Review your reorder — all fields can be edited before submission.</strong>
               <ul>{reorderContext.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
-              <button type="button" className="secondary-button" onClick={() => {
+              <button type="button" className="secondary-button" disabled={isCreatingDraftOrder} onClick={() => {
                 if (!window.confirm('Discard this unsent reorder and start a blank order?')) return
                 setSalesOrderDraft({ ...emptySalesOrderDraft(), salesRep: accessOwner?.name ?? '', salesRepEmail: accessOwner?.email ?? '' })
                 setSalesOrderAttachmentFile(null); setReorderContext(null)
@@ -9960,7 +9986,11 @@ function InternalApp({
                   <p>Player: {salesOrderDraft.playerName} · Payer: {getPublicDraftPayerName(salesOrderDraft)}</p>
                   <p>Level of play: {salesOrderDraft.levelOfPlay || 'Not recorded'}</p>
                   <p>Delivery: {salesOrderDraft.shippingAddress1}, {salesOrderDraft.shippingCity}, {salesOrderDraft.shippingProvinceCode} {salesOrderDraft.shippingZip}</p>
-                  <ul>{salesOrderDraft.lines.map((line) => <li key={line.id}>{line.quantity} × {line.title} · {formatSalesOrderMoney(getSalesLineTotal(line))}</li>)}</ul>
+                  <ul>{salesOrderDraft.lines.map((line) => <li key={line.id}>
+                    {line.quantity} × {line.title} · {formatSalesOrderMoney(getSalesLineTotal(line))}
+                    {line.notes ? <p className="review-notes">Bat notes (customer-visible): {line.notes}</p> : null}
+                  </li>)}</ul>
+                  <p className="review-notes"><strong>Internal order notes (staff only):</strong>{' '}{salesOrderDraft.notes || 'None'}</p>
                   <p>Product subtotal: {formatSalesOrderMoney(getSalesOrderTotal(salesOrderDraft))}. Shopify calculates shipping and tax when you create the order.</p>
                   <p>{salesOrderDraft.sendInvoice ? `Customer invoice: email a secure payment link to ${getPublicDraftPayerEmail(salesOrderDraft) || '(payer email required)'}.` : 'Customer invoice: do not email.'}</p>
                 </div> : null}

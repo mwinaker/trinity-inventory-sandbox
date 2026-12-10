@@ -3488,11 +3488,15 @@ td select {
 .manual-order-fields {
   display: grid;
   gap: 22px;
+  margin: 0;
+  padding: 0;
+  border: 0;
   min-width: 0;
   color: #23382c;
   font-family: Inter, 'Avenir Next', Arial, sans-serif;
   font-size: .9rem;
 }
+.order-review-summary .review-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 .order-contact-grid,
 .order-bottom-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; align-items: start; }
 .order-form-section { display: grid; gap: 16px; min-width: 0; padding: 20px; border: 1px solid #dfe6df; border-radius: 10px; background: #fff; }
