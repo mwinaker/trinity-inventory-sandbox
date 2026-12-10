@@ -12,7 +12,29 @@ npm run build
 npm run serve
 ```
 
-Then open `http://127.0.0.1:4177`. The production Docker image includes Python, WeasyPrint 68 and Liberation fonts for Shopify print previews. Local PDF rendering requires the same dependencies. The print regression test also uses the Poppler command-line tools.
+Then open `http://127.0.0.1:4177`. The production Docker image installs Python, WeasyPrint and Liberation fonts for Shopify print previews. Local PDF rendering also needs Python and WeasyPrint with its native font libraries. The PDF regression tests additionally use Poppler's `pdftotext`, `pdfinfo` and `pdffonts`.
+
+## Complete local test setup
+
+On macOS, install [Homebrew](https://brew.sh/) first, then run:
+
+```sh
+npm ci
+npm run test:setup
+npm test
+```
+
+`test:setup` installs the two packages declared in `Brewfile` without requesting upgrades to already installed packages. Homebrew supplies WeasyPrint's Python and native dependencies, including Pango. WeasyPrint is installed in a private Python environment; installing its command-line program does not make it available to Apple's system Python. The test runner selects the working environment for its own process without changing your shell or system Python.
+
+Every `npm test` first renders a PDF through the application's renderer, reads its text and verifies embedded fonts. Missing tools, libraries or incompatible renderer APIs produce a setup error with repair instructions before the test suite starts. Run `npm run test:check` for this check alone. Test arguments are forwarded, for example `npm test -- test/production-print.test.mjs`.
+
+On Alpine Linux, install `weasyprint font-liberation poppler-utils` with `apk`; on other Linux distributions use their corresponding packages and a compatible Python environment. See [WeasyPrint's current installation instructions](https://doc.courtbouillon.org/weasyprint/stable/first_steps.html). CI must install these dependencies and run the full `npm test`; `npm ci` installs only JavaScript dependencies. Keep renderer upgrades deliberate and rerun the PDF tests after upgrades. A passing ordinary build alone does not verify PDF generation.
+
+For local app serving on macOS, use the same Python environment:
+
+```sh
+PATH="$(brew --prefix weasyprint)/libexec/bin:$(brew --prefix)/bin:$PATH" npm run serve
+```
 
 Export captured Shopify customer behavior sessions:
 
